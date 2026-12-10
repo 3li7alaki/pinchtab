@@ -17,6 +17,7 @@ the remaining branches, and bump `REF`. When the table is empty, go back to upst
 | fix/headless-tabs-visible | #706 | new headless tabs render instead of staying hidden (no rAF) | open, no review |
 | fix/service-worker-install | #707 | worker stealth detaches instead of closing service workers mid-install | open, no review |
 | fix/no-animations-before-root | #712 | the no-animations style applies on new documents | open, no review |
+| fix/instance-emulation-new-tabs | not opened | emulation set without a tab (viewport, media, geolocation, offline, headers) applies to every new tab; media features accumulate | local only |
 
 Already in upstream main, unreleased: #689 (Chrome reopened the last session's tabs).
 Coordination: pinchtab/pinchtab discussion #722.
