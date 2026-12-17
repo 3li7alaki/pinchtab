@@ -3,7 +3,6 @@ package profiles
 import (
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -20,6 +19,7 @@ type ProfileManager struct {
 	activity       activity.Recorder
 	instanceLookup func(profileID string) (instanceID string, running bool)
 	lockOwner      func(dir string) (owned bool, pid int)
+	sizes          *profileSizes
 	mu             sync.RWMutex
 }
 
@@ -35,7 +35,6 @@ type ProfileDetailedInfo struct {
 	Name              string    `json:"name"`
 	Path              string    `json:"path"`
 	CreatedAt         time.Time `json:"createdAt"`
-	SizeMB            float64   `json:"sizeMB"`
 	Source            string    `json:"source,omitempty"`
 	ChromeProfileName string    `json:"chromeProfileName,omitempty"`
 	AccountEmail      string    `json:"accountEmail,omitempty"`
@@ -50,6 +49,7 @@ func NewProfileManager(baseDir string) *ProfileManager {
 	return &ProfileManager{
 		baseDir:   baseDir,
 		lockOwner: bridge.ProfileOwnedByRunningPinchtab,
+		sizes:     newProfileSizes(dirSizeBytes),
 	}
 }
 
@@ -141,6 +141,23 @@ func (pm *ProfileManager) ProfilePath(name string) (string, error) {
 }
 
 func (pm *ProfileManager) List() ([]bridge.ProfileInfo, error) {
+	profiles, err := pm.listWithoutSizes()
+	if err != nil {
+		return nil, err
+	}
+
+	dirs := make([]string, len(profiles))
+	for i, profile := range profiles {
+		dirs[i] = profile.Path
+	}
+	sizes := pm.sizes.of(dirs, sizeListingWait)
+	for i := range profiles {
+		profiles[i].DiskUsage = sizes[profiles[i].Path]
+	}
+	return profiles, nil
+}
+
+func (pm *ProfileManager) listWithoutSizes() ([]bridge.ProfileInfo, error) {
 	pm.mu.RLock()
 	defer pm.mu.RUnlock()
 
@@ -180,7 +197,6 @@ func (pm *ProfileManager) List() ([]bridge.ProfileInfo, error) {
 			Created:           info.CreatedAt,
 			Temporary:         strings.HasPrefix(info.Name, "instance-"),
 			Quarantined:       bridge.IsQuarantinedProfileDir(entry.Name()),
-			DiskUsage:         int64(info.SizeMB * 1024 * 1024),
 			Source:            info.Source,
 			ChromeProfileName: info.ChromeProfileName,
 			AccountEmail:      info.AccountEmail,
@@ -219,7 +235,6 @@ func (pm *ProfileManager) profileInfo(dirName string) (ProfileDetailedInfo, erro
 		return ProfileDetailedInfo{}, err
 	}
 
-	size := dirSizeMB(dir)
 	source := "created"
 	if _, err := os.Stat(filepath.Join(dir, ".pinchtab-imported")); err == nil {
 		source = "imported"
@@ -247,7 +262,6 @@ func (pm *ProfileManager) profileInfo(dirName string) (ProfileDetailedInfo, erro
 		Name:              profileName,
 		Path:              dir,
 		CreatedAt:         fi.ModTime(),
-		SizeMB:            size,
 		Source:            source,
 		ChromeProfileName: chromeProfileName,
 		AccountEmail:      accountEmail,
@@ -285,19 +299,4 @@ func (pm *ProfileManager) FindByID(id string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("profile with id %q not found", id)
-}
-
-func dirSizeMB(path string) float64 {
-	var total int64
-	_ = filepath.WalkDir(path, func(_ string, entry fs.DirEntry, err error) error {
-		if err != nil || entry.IsDir() {
-			return nil
-		}
-		info, err := entry.Info()
-		if err == nil {
-			total += info.Size()
-		}
-		return nil
-	})
-	return float64(total) / (1024 * 1024)
 }
